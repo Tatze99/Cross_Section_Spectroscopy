@@ -106,15 +106,11 @@ def stitch_spectra(arrays, lambda_min = None, lambda_max = None):
 
     return np.column_stack((lambdas, result))
 
-
-if __name__ == "__main__":
-
-    ASK_FOR_FOLDER = True
-
+def stitch_plot_and_save(do_plot=True, lambda_min=None, lambda_max=None):
     if ASK_FOR_FOLDER:
         path = askdirectory(title='Select Folder') # shows dialog box and return the path
     else:
-        path = os.path.join(os.path.dirname(__file__), "measurements", "260911_NdCaF2", "20260911_NdCaF2_Absorption")
+        path = os.path.join(os.path.dirname(__file__), "measurements", measurement_folder, measurement_subfolder)
         print(path) 
 
     file_name = path.split(os.sep)[-1]
@@ -124,11 +120,12 @@ if __name__ == "__main__":
         if file.endswith(".txt") and "Startzeiten" not in file and file_name not in file:
             print(file)
             data.append(np.loadtxt(os.path.join(path, file), skiprows=1, delimiter=","))
+            
 
-    final_data = stitch_spectra(data, lambda_min = 450, lambda_max = 1200)
+    final_data = stitch_spectra(data, lambda_min = lambda_min, lambda_max = lambda_max)
 
+    # parent_folder = os.path.dirname(path)
     np.savetxt(os.path.join(path, f"{file_name}.txt"), final_data, header="IstTemp[K]=...K", fmt="%.3f,%.3e")
-
 
     # figure plotting
     plt.figure()
@@ -137,4 +134,19 @@ if __name__ == "__main__":
     for i, array in enumerate(data):
         plt.plot(array[:,0], array[:,1], label=f"File {i+1}", lw=0.5)
 
-        
+    plt.xlabel("Wavelength in nm")
+    plt.ylabel("Intensity")
+    plt.legend()
+    plt.show()
+
+if __name__ == "__main__":
+
+    ASK_FOR_FOLDER = True
+    Plot = True
+
+    measurement_folder = "260911_NdCaF2"
+    measurement_subfolder = "20260911_NdCaF2_Absorption"
+    lambda_min = None
+    lambda_max = None
+
+    stitch_plot_and_save(do_plot=Plot, lambda_min=lambda_min, lambda_max=lambda_max)

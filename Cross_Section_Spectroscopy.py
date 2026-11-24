@@ -1,4 +1,5 @@
 import os, glob
+import platform
 import sys
 import json
 import customtkinter
@@ -29,12 +30,13 @@ def set_plot_params():
     plt.rcParams["xtick.top"] = True
     plt.rcParams["ytick.right"] = True
 
-    plt.rc('font', family='serif')
-    plt.rc('font', serif='Times New Roman')
-    plt.rcParams['mathtext.fontset'] = 'custom'
-    plt.rcParams['mathtext.rm'] = 'Times New Roman'
-    plt.rcParams['mathtext.it'] = 'Times New Roman:italic'
-    plt.rcParams['mathtext.bf'] = 'Times New Roman:bold'
+    if platform.system() == "Windows":
+        plt.rc('font', family='serif')
+        plt.rc('font', serif='Times New Roman')
+        plt.rcParams['mathtext.fontset'] = 'custom'
+        plt.rcParams['mathtext.rm'] = 'Times New Roman'
+        plt.rcParams['mathtext.it'] = 'Times New Roman:italic'
+        plt.rcParams['mathtext.bf'] = 'Times New Roman:bold'
 
 class App(customtkinter.CTk):
     def __init__(self):
@@ -312,8 +314,9 @@ class App(customtkinter.CTk):
         self.tau_f         = App.create_entry(self.settings_frame, row=row+3, column=1, width=110, text="lifetime τ [ms]")
         self.refractive_index = App.create_entry(self.settings_frame, row=row+4, column=1, width=110, text="refractive index")
         self.temperature    = App.create_entry(self.settings_frame, row=row+5, column=1, width=110, text="temperature [K]")
+        self.partition_ratio = App.create_entry(self.settings_frame, row=row+6, column=1, width=110, text="Zl/Zu ratio")
 
-        for widget in [self.doping, self.thickness, self.tau_f, self.refractive_index, self.temperature]:
+        for widget in [self.doping, self.thickness, self.tau_f, self.refractive_index, self.temperature, self.partition_ratio]:
             widget.bind("<KeyRelease>", lambda val: self.update_material_dictionary(val))
 
         self.crystal_widgets = set(self.settings_frame.winfo_children()) - before_widgets
@@ -369,6 +372,7 @@ class App(customtkinter.CTk):
         self.material_dict["absorption_depth"] = float(self.FL_absorption.get())
         self.material_dict["temperature"] = float(self.temperature.get())
         self.material_dict["n"] = float(self.refractive_index.get())
+        self.material_dict["partition_ratio"] = float(self.partition_ratio.get())
 
     # load the material
     def load_material(self, material):
@@ -380,6 +384,7 @@ class App(customtkinter.CTk):
         self.material_dict.setdefault("zero_absorption_wavelength", (0, np.inf))
         self.material_dict.setdefault("folder_path", material)
         self.material_dict.setdefault("zero_absorption_width", 0)
+        self.material_dict.setdefault("partition_ratio", 1)
 
         self.doping.reinsert(self.material_dict["N_dop"]*1e-6)
         self.thickness.reinsert(str(self.material_dict["length"]*1e3))
@@ -408,6 +413,12 @@ class App(customtkinter.CTk):
 
         self.FF_absorption_var.set(0)
         self.MC_central.set(self.material_dict["ZPL"]*1e9)
+
+        thermal_energy = kb * self.material_dict.get("temperature", 295)  
+        Z_lower, Z_upper, ZPL = calc_Z_lower_upper(self.E_l, self.E_u, kbT=thermal_energy)
+
+        self.material_dict["partition_ratio"] = Z_lower / Z_upper
+        self.partition_ratio.reinsert(str(self.material_dict["partition_ratio"]))
         self.MC_width.set(10)
         
     def toggle_sidebar_window(self, button, widgets, First_time=False):
@@ -569,8 +580,11 @@ class App(customtkinter.CTk):
 
         if self.use_McCumber.get():
             thermal_energy = kb * self.material_dict.get("temperature", 295)  # in eV
+            partition_ratio = self.material_dict.get("partition_ratio", 1)
+            _, _, ZPL = calc_Z_lower_upper(self.E_l, self.E_u, kbT=thermal_energy)
+            print(ZPL)
 
-            self.sigma_e_McCumber = McCumber_relation(self.E_l, self.E_u, self.sigma_a, thermal_energy)
+            self.sigma_e_McCumber = McCumber_relation(self.sigma_a, thermal_energy, partition_ratio, ZPL)
             plot_list += [self.sigma_e_McCumber]
             plot_list_labels += ["$\\sigma_e$ McCumber"]
             plot_list_names += ["line_sigma_e_McCumber"]
@@ -579,7 +593,7 @@ class App(customtkinter.CTk):
             if self.use_Fuchtbauer.get() and self.average_sigma.get():
                 self.McCumber_line = self.ax.axvline(self.MC_central.get(), color='red', linestyle='--', lw=0.8, alpha=0.5)
                 self.sigma_e_average = average_MCcumber_FL(self.material_dict, self.sigma_e, self.sigma_e_McCumber, self.MC_central.get() - self.MC_width.get()/2, self.MC_central.get() + self.MC_width.get()/2)
-                self.sigma_a_average = McCumber_relation(self.E_l, self.E_u, self.sigma_e_average, thermal_energy, inverse_relation=True)
+                self.sigma_a_average = McCumber_relation(self.sigma_e_average, thermal_energy, partition_ratio, ZPL, inverse_relation=True)
                 plot_list += [self.sigma_a_average, self.sigma_e_average]
                 plot_list_labels += ["$\\sigma_a$ average", "$\\sigma_e$ average"]
                 plot_list_names += ["line_sigma_a_average", "line_sigma_e_average"]
@@ -619,7 +633,8 @@ class App(customtkinter.CTk):
             thermal_energy = kb * self.material_dict.get("temperature", 295)  # in eV
             # update plot data
             self.sigma_e_average = average_MCcumber_FL(self.material_dict, self.sigma_e, self.sigma_e_McCumber, self.MC_central.get() - self.MC_width.get()/2, self.MC_central.get() + self.MC_width.get()/2)
-            self.sigma_a_average = McCumber_relation(self.E_l, self.E_u, self.sigma_e_average, thermal_energy, inverse_relation=True)
+            _, _, ZPL = calc_Z_lower_upper(self.E_l, self.E_u, kbT=thermal_energy)
+            self.sigma_a_average = McCumber_relation(self.sigma_e_average, thermal_energy, partition_ratio=self.material_dict.get("partition_ratio"), ZPL=ZPL, inverse_relation=True)
             self.line_sigma_e_average.set_data(self.sigma_e_average[:,0], self.sigma_e_average[:,1])
             self.line_sigma_a_average.set_data(self.sigma_a_average[:,0], self.sigma_a_average[:,1])
 
@@ -723,6 +738,15 @@ class App(customtkinter.CTk):
         os.makedirs(save_directory, exist_ok=True)
         for i, (file_name, s) in enumerate(zip(file_names, slices)):
             np.savetxt(os.path.join(save_directory, f"{self.material_list.get()}_{file_name}.txt"), all_data[:, s], header="\t".join(headers[s]), fmt="%.5e", delimiter="\t")
+        
+        plt.figure(figsize=(16/2.54, 9/2.54), dpi=300)
+        plt.plot(all_data[:,0], all_data[:,1], label="$\\sigma_a$")
+        plt.plot(all_data[:,0], all_data[:,2], label="$\\sigma_e$")
+        plt.xlabel("wavelength [nm]")
+        plt.ylabel("cross sections [cm²]")
+        plt.title(f"Cross Sections of {self.material_dict['name']}")
+        plt.legend()
+        plt.savefig(os.path.join(save_directory, f"{self.material_list.get()}_cross_sections.svg"), bbox_inches='tight', dpi=300)
 
     def save_project(self, filename):
         # collect all data-variables to be saved into a dictionary
@@ -901,6 +925,24 @@ def fourier_filter(data, filter_width, Do_plots = False):
     
     return np.vstack([data[:,0], filtered_data]).T
 
+def replace_exact_zeros_with_neighbor_average(data):
+    """Replace exact zero intensity values by interpolating neighboring points."""
+    if data.size == 0:
+        return data
+
+    y = data[:,1].copy()
+    zero_mask = y == 0
+    if not np.any(zero_mask):
+        return data
+
+    non_zero_mask = ~zero_mask
+    if np.any(non_zero_mask):
+        zero_idx = np.where(zero_mask)[0]
+        non_zero_idx = np.where(non_zero_mask)[0]
+        y[zero_idx] = np.interp(zero_idx, non_zero_idx, y[non_zero_idx])
+
+    return np.vstack([data[:,0], y]).T
+
 def normalize(array):
     return array / (np.sum(array))
 
@@ -1027,6 +1069,9 @@ def calc_absorption(material, filter_width = 0, savgol_filter_width = 20, savgol
         reference_interp = np.interp(absorption[:,0], reference[:,0], reference[:,1])
         reference = np.vstack([absorption[:,0], reference_interp]).T
 
+    absorption = replace_exact_zeros_with_neighbor_average(absorption)
+    reference = replace_exact_zeros_with_neighbor_average(reference)
+
     reference = fourier_filter(reference, filter_width = filter_width)
     absorption = fourier_filter(absorption, filter_width = filter_width)
     
@@ -1114,16 +1159,15 @@ def calc_Z_lower_upper(energies_lower, energies_upper, kbT=kbT):
 
     return Z_lower, Z_upper, ZPL
 
-def McCumber_relation(energies_lower, energies_upper, sigma_a, kbT, inverse_relation = False):
+def McCumber_relation(sigma_a, kbT, partition_ratio, ZPL, inverse_relation = False):
     # Calculate the emission cross section with the McCumber relation for a given absorption spectrum and the energy levels 
     # if inverse_relation == True, the absorption cross section is calculated from the emission cross section
     sign = -1 if inverse_relation else 1
     # lambdas should be given in cm
     lambdas = sigma_a[:,0]*1e-7   # units: cm
-    Z_lower, Z_upper, ZPL = calc_Z_lower_upper(energies_lower, energies_upper, kbT)
 
     # Calculate the emission cross section
-    sigma_e = (Z_lower/Z_upper)**sign * np.exp(sign*(ZPL-hc/lambdas)/kbT) * sigma_a[:,1]
+    sigma_e = (partition_ratio)**sign * np.exp(sign*(ZPL-hc/lambdas)/kbT) * sigma_a[:,1]
     
     return np.vstack([sigma_a[:,0], sigma_e]).T
 
