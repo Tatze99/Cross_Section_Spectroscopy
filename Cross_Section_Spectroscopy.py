@@ -739,7 +739,7 @@ class App(customtkinter.CTk):
         for i, (file_name, s) in enumerate(zip(file_names, slices)):
             np.savetxt(os.path.join(save_directory, f"{self.material_list.get()}_{file_name}.txt"), all_data[:, s], header="\t".join(headers[s]), fmt="%.5e", delimiter="\t")
         
-        plt.figure(figsize=(16/2.54, 9/2.54), dpi=300)
+        plt.figure(figsize=(17/2.54, 10/2.54), dpi=300)
         plt.plot(all_data[:,0], all_data[:,1], label="$\\sigma_a$")
         plt.plot(all_data[:,0], all_data[:,2], label="$\\sigma_e$")
         plt.xlabel("wavelength [nm]")
